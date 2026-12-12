@@ -126,6 +126,7 @@ def test_save_dialog_writes_an_editable_project(qapp, tmp_path, monkeypatch):
         dialog.path_edit.setText(str(target))
         monkeypatch.setattr(dialogs.QMessageBox, "exec", lambda self: 0)
         dialog._save()
+        assert dialog.wait_for_save()
         assert dialog.saved_format == "umbra"
         assert dialog.saved_path == target
         assert Design.open(target).name == "Saved Project"
@@ -141,6 +142,7 @@ def test_save_dialog_writes_a_flat_png(qapp, tmp_path, monkeypatch):
         dialog.path_edit.setText(str(target))
         monkeypatch.setattr(dialogs.QMessageBox, "exec", lambda self: 0)
         dialog._save()
+        assert dialog.wait_for_save()
         assert dialog.saved_format == "png"
         assert target.exists()
         assert target.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"

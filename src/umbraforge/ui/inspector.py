@@ -66,6 +66,29 @@ WEIGHTS = [("300", "Light"), ("400", "Regular"), ("500", "Medium"),
            ("600", "Semibold"), ("700", "Bold"), ("800", "Extra bold"),
            ("900", "Black")]
 
+#: Editable numeric parameters for the fine-tune section. Values are stored as
+#: fractions of the layer/canvas, so the multiplier only affects presentation.
+EFFECT_PARAM_LABELS = {
+    "opacity": ("Strength", 0, 100, 0, 100, "%"),
+    "amount": ("Amount", 0, 200, 0, 100, "%"),
+    "size": ("Size", 0, 200, 1, 1000, ""),
+    "radius": ("Radius", 0, 200, 1, 1000, ""),
+    "spacing": ("Spacing", 1, 200, 0, 1000, ""),
+    "angle": ("Angle", 0, 360, 0, 1, "\u00b0"),
+    "degrees": ("Hue", -180, 180, 0, 1, "\u00b0"),
+    "offset": ("Offset", 0, 100, 1, 1000, ""),
+    "width": ("Width", 0, 100, 1, 1000, ""),
+    "blur": ("Blur", 0, 200, 1, 1000, ""),
+    "distance": ("Distance", 0, 100, 1, 100, "%"),
+    "scale": ("Scale", 0, 300, 0, 100, "%"),
+    "count": ("Count", 1, 64, 0, 1, ""),
+    "steps": ("Steps", 1, 64, 0, 1, ""),
+    "sectors": ("Sectors", 2, 32, 0, 1, ""),
+    "levels": ("Levels", 2, 16, 0, 1, ""),
+    "level": ("Level", 0, 100, 0, 100, "%"),
+    "focus": ("Focus", 0, 100, 0, 100, "%"),
+}
+
 BACKGROUND_KINDS = [
     ("linear", "Linear gradient"), ("radial", "Radial gradient"),
     ("solid", "Solid colour"), ("image", "Image"), ("transparent", "Transparent"),
@@ -473,6 +496,61 @@ class Inspector(QWidget):
         shadow_on.toggled.connect(shadow_box.setEnabled)
         self.layer_layout.addWidget(shadow_box)
 
+        extras = [name for name in effects.EFFECT_DEFAULTS
+                  if name not in ("glow", "shadow")
+                  and effects.enabled(layer.effects, name)]
+        if extras:
+            self._section(self.layer_layout, "Fine-tune")
+            self.layer_layout.addWidget(hint(
+                "Edit the active effect parameters without changing the "
+                "recipe. Every value is saved with the project.", True))
+            for name in extras:
+                entry = layer.effects.setdefault(name, {})
+                pretty = name.replace("_", " ").title()
+                self.layer_layout.addWidget(muted(pretty, True))
+                enabled = self._check(
+                    "Enabled", bool(entry.get("enabled")),
+                    lambda checked, n=name: self._apply(
+                        f"{pretty} enabled", f"fx-{layer.id}-{n}-enabled",
+                        lambda: layer.effects.setdefault(n, {}).update(
+                            enabled=checked)))
+                self.layer_layout.addWidget(enabled)
+                for key in ("color", "color2", "color3", "ink", "paper",
+                            "background"):
+                    if key not in entry:
+                        continue
+                    button = ColorButton(
+                        str(entry.get(key) or "#ffffff"),
+                        f"{pretty} {key}")
+                    button.colorChanged.connect(
+                        lambda value, n=name, k=key: self._apply(
+                            f"{pretty} {k}", f"fx-{layer.id}-{n}-{k}",
+                            lambda: layer.effects.setdefault(n, {}).update(
+                                {k: value})))
+                    self._labeled(self.layer_layout, key.title(), button)
+                for key in ("opacity", "amount", "size", "radius", "spacing",
+                            "angle", "count", "steps", "offset", "width",
+                            "blur", "distance", "scale", "level", "focus",
+                            "degrees", "sectors", "levels"):
+                    if key not in entry:
+                        continue
+                    spec = EFFECT_PARAM_LABELS.get(key)
+                    if spec is None:
+                        continue
+                    label, minimum, maximum, decimals, multiplier, suffix = spec
+                    try:
+                        shown = float(entry.get(key) or 0) * multiplier
+                    except (TypeError, ValueError):
+                        shown = 0.0
+                    field = SliderField(label, minimum, maximum, shown,
+                                        decimals=decimals, suffix=suffix)
+                    field.valueChanged.connect(
+                        lambda value, n=name, k=key, m=multiplier: self._apply(
+                            f"{pretty} {k}", f"fx-{layer.id}-{n}-{k}",
+                            lambda: layer.effects.setdefault(n, {}).update(
+                                {k: float(value) / m})))
+                    self.layer_layout.addWidget(field)
+
     def _pick_effect(self, key: str) -> None:
         if self._loading:
             return
@@ -801,6 +879,16 @@ class Inspector(QWidget):
                                   lambda: setattr(layer, "line_height", float(v) / 100.0)))
         self.layer_layout.addWidget(line_height)
 
+        letter_gap = SliderField("Letter", -5, 100, layer.letter_spacing * 100,
+                                 decimals=0, suffix="%")
+        letter_gap.setToolTip("Space between letters. Negative tightens the "
+                              "word; positive opens it up.")
+        letter_gap.valueChanged.connect(
+            lambda v: self._apply("Letter spacing", f"letter-{layer.id}",
+                                  lambda: setattr(layer, "letter_spacing",
+                                                  float(v) / 100.0)))
+        self.layer_layout.addWidget(letter_gap)
+
         checks = QHBoxLayout()
         checks.addWidget(self._check("Italic", layer.italic,
                                      lambda checked: self._apply(
@@ -1012,6 +1100,26 @@ class Inspector(QWidget):
         image_row.addWidget(choose)
         layout.addWidget(self.bg_image_row)
 
+        self.bg_image_fit = QComboBox()
+        for key, label in (("cover", "Cover (fill the canvas)"),
+                           ("contain", "Contain (show the whole image)"),
+                           ("fill", "Stretch (fill exactly)")):
+            self.bg_image_fit.addItem(label, key)
+        self.bg_image_fit.currentIndexChanged.connect(
+            lambda _index: self._set_background(
+                "Background image fit", "image_fit",
+                self.bg_image_fit.currentData()))
+        self._labeled(layout, "Image fit", self.bg_image_fit)
+        self.bg_image_opacity = SliderField(
+            "Image", 0, 100,
+            float(layers.clean_background(self.design().background).get(
+                "opacity", 1.0)) * 100,
+            decimals=0, suffix="%")
+        self.bg_image_opacity.valueChanged.connect(
+            lambda value: self._set_background(
+                "Background image opacity", "opacity", float(value) / 100.0))
+        layout.addWidget(self.bg_image_opacity)
+
         self.bg_pattern = QComboBox()
         for key, label in PATTERNS:
             self.bg_pattern.addItem(label, key)
@@ -1051,6 +1159,12 @@ class Inspector(QWidget):
         bg_random.setToolTip("Apply a random background preset")
         bg_random.clicked.connect(self._randomise_background)
         bg_actions.addWidget(bg_random)
+        bg_custom = QPushButton("Start custom")
+        bg_custom.setObjectName("chip")
+        bg_custom.setToolTip("Keep the current colours but start a clean "
+                             "custom gradient you can build from scratch")
+        bg_custom.clicked.connect(self._start_custom_background)
+        bg_actions.addWidget(bg_custom)
         bg_actions.addStretch(1)
         layout.addLayout(bg_actions)
 
@@ -1146,6 +1260,17 @@ class Inspector(QWidget):
         background = copy.deepcopy(preset.background)
         self._apply("Background preset", f"bg-preset-{key}",
                     lambda: setattr(self.design(), "background", background))
+        self._sync_canvas()
+
+    def _start_custom_background(self) -> None:
+        if self._loading:
+            return
+        design = self.design()
+        background = layers.clean_background(design.background)
+        background.update(kind="linear", pattern="none", vignette=0.25,
+                          image_fit="cover", opacity=1.0)
+        self._apply("Start custom background", "bg-custom",
+                    lambda: setattr(design, "background", background))
         self._sync_canvas()
 
     def _swap_background_colours(self) -> None:
@@ -1355,6 +1480,10 @@ class Inspector(QWidget):
         pattern_index = self.bg_pattern.findData(background.get("pattern", "none"))
         if pattern_index >= 0:
             self.bg_pattern.setCurrentIndex(pattern_index)
+        fit_index = self.bg_image_fit.findData(background.get("image_fit", "cover"))
+        if fit_index >= 0:
+            self.bg_image_fit.setCurrentIndex(fit_index)
+        self.bg_image_opacity.set_value(float(background.get("opacity", 1.0)) * 100)
         self.bg_pattern_color.set_color(background.get("pattern_color", "#ffffff"))
         self.bg_pattern_opacity.set_value(
             float(background.get("pattern_opacity", 0.07)) * 100)
@@ -1386,6 +1515,8 @@ class Inspector(QWidget):
         self.bg_color2.setEnabled(kind in ("linear", "radial"))
         self.bg_angle.setEnabled(kind == "linear")
         self.bg_image_row.setVisible(kind == "image")
+        self.bg_image_fit.setEnabled(kind == "image")
+        self.bg_image_opacity.setEnabled(kind == "image")
         self.bg_swap.setEnabled(kind in ("linear", "radial", "solid"))
         self.bg_pattern.setEnabled(kind != "transparent")
         self.bg_pattern_color.setEnabled(kind != "transparent")

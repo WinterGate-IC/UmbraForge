@@ -15,6 +15,7 @@ def test_a_flat_save_also_writes_the_editable_project(qapp, tmp_path,
         dialog.path_edit.setText(str(target))
         monkeypatch.setattr(dialogs.QMessageBox, "exec", lambda self: 0)
         dialog._save()
+        assert dialog.wait_for_save()
 
         assert dialog.saved_format == "png"
         assert target.exists()
@@ -34,6 +35,7 @@ def test_the_paired_copy_can_be_turned_off(qapp, tmp_path, monkeypatch):
         dialog.path_edit.setText(str(target))
         monkeypatch.setattr(dialogs.QMessageBox, "exec", lambda self: 0)
         dialog._save()
+        assert dialog.wait_for_save()
 
         assert target.exists()
         assert dialog.saved_project_path is None
@@ -71,6 +73,7 @@ def test_paired_project_overwrite_is_confirmed(qapp, tmp_path, monkeypatch):
         monkeypatch.setattr(dialogs.QMessageBox, "question", question)
         dialog.path_edit.setText(str(target))
         dialog._save()
+        assert dialog.wait_for_save()
 
         assert len(seen) == 1
         assert "art.umbra" in seen[0]

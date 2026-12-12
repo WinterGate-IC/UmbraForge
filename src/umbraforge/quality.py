@@ -32,7 +32,7 @@ from PySide6.QtGui import QImage, QPainter
 
 MB = 1024 * 1024
 MIN_SAFE_PIXELS = 2_000_000       # a comfortable 1414 x 1414 fallback
-MAX_SAFE_PIXELS = 180_000_000     # 180 MP; beyond this even 32-bit routes hurt
+MAX_SAFE_PIXELS = 64_000_000      # 64 MP; one RGBA render stays near 256 MB
 MAX_SIDE = 16_384
 PREVIEW_FLOOR = 1400
 PREVIEW_CEILING = 3200
@@ -58,7 +58,7 @@ class DeviceProfile:
             return 16_000_000
         # QImage RGBA uses 4 bytes per pixel. Keep the render to roughly a
         # third of available memory so Qt, Pillow and the OS still have room.
-        budget = self.memory_available_mb * MB * 0.34
+        budget = self.memory_available_mb * MB * 0.28
         pixels = int(budget / 4.0)
         return max(MIN_SAFE_PIXELS, min(MAX_SAFE_PIXELS, pixels))
 
@@ -276,10 +276,16 @@ def render_export(design, width: int, height: int, background: bool = True,
     plan = plan_export(design, width, height, profile=profile)
     render_width = plan.width * plan.supersample
     render_height = plan.height * plan.supersample
-    image = renderer.render_design(design, render_width, render_height,
-                                   background=background)
+    try:
+        image = renderer.render_design(design, render_width, render_height,
+                                       background=background)
+    except MemoryError as exc:
+        raise RuntimeError(
+            "This export is too large for the memory currently available. "
+            "Choose a smaller resolution or close other apps.") from exc
     if image.isNull():
-        raise RuntimeError("Qt could not create that image.")
+        raise RuntimeError(
+            "Qt could not allocate that image. Choose a smaller resolution.")
     if plan.supersample > 1:
         image = image.scaled(plan.width, plan.height,
                              Qt.AspectRatioMode.IgnoreAspectRatio,

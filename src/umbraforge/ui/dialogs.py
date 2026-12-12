@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QProgressDialog,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -376,6 +377,52 @@ def _format_suffix(key: str) -> str:
     return FORMAT_BY_KEY.get(key, FORMAT_BY_KEY["png"])[2]
 
 
+class _SaveWorker(QThread):
+    """Render/encode/write off the UI thread.
+
+    Qt image rendering and plain file I/O are safe here; the save dialog is
+    modal, so the design cannot be edited while this runs.
+    """
+
+    done = Signal(object, object, str)
+
+    def __init__(self, design, fmt, path, width, height, quality_value,
+                 background, project_copy, parent=None):
+        super().__init__(parent)
+        self.design = design
+        self.fmt = fmt
+        self.path = Path(path)
+        self.width = width
+        self.height = height
+        self.quality_value = quality_value
+        self.background = background
+        self.project_copy = project_copy
+
+    def run(self) -> None:  # pragma: no cover - thread timing
+        saved = None
+        project = None
+        try:
+            if self.fmt == "umbra":
+                saved = self.design.save(self.path)
+                project = Path(saved)
+            elif self.fmt in ICON_FORMATS:
+                saved, _plan = quality.save_icon_export(
+                    self.design, self.path, self.fmt,
+                    background=self.background)
+            elif self.fmt == "webicon":
+                saved, _plan = quality.save_web_icon_kit(
+                    self.design, self.path, background=self.background)
+            else:
+                saved, _plan = quality.save_export(
+                    self.design, self.path, self.width, self.height,
+                    quality=self.quality_value, background=self.background)
+            if self.fmt != "umbra" and self.project_copy:
+                project = self.design.save(Path(saved).with_suffix(".umbra"))
+            self.done.emit(Path(saved), Path(project) if project else None, "")
+        except Exception as exc:  # defensive: never kill the UI thread
+            self.done.emit(None, None, str(exc) or exc.__class__.__name__)
+
+
 class SaveDialog(QDialog):
     """Save the editable project or export a finished image - one place.
 
@@ -393,6 +440,10 @@ class SaveDialog(QDialog):
         self.saved_project_path: Path | None = None
         self.exported_path: Path | None = None   # backwards-compatible alias
         self.saved_format: str = ""
+        self._saving = False
+        self._worker = None
+        self._progress = None
+        self._pending_size = (0, 0)
         self.setWindowTitle("Save")
         self.setMinimumWidth(590)
         self._settings = QSettings("WinterGate", "UmbraForge")
@@ -691,6 +742,8 @@ class SaveDialog(QDialog):
 
     # ---------------------------------------------------------------- save
     def _save(self) -> None:
+        if getattr(self, "_saving", False):
+            return
         fmt = self._format()
         spec = FORMAT_BY_KEY[fmt]
         suffix = spec[2]
@@ -731,59 +784,71 @@ class SaveDialog(QDialog):
 
         background = self.bg_check.isChecked()
         width, height = self._size()
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        error = ""
-        try:
-            if fmt == "umbra":
-                saved = self.design.save(path)
-            elif fmt in ICON_FORMATS:
-                saved, _plan = quality.save_icon_export(
-                    self.design, path, fmt, background=background)
-            elif fmt == "webicon":
-                saved, _plan = quality.save_web_icon_kit(
-                    self.design, path, background=background)
-            else:
-                saved, _plan = quality.save_export(
-                    self.design, path, width, height,
-                    quality=self.quality.value(), background=background)
-        except Exception as exc:  # pragma: no cover - defensive
-            error = str(exc)
-            saved = path
-        finally:
-            QApplication.restoreOverrideCursor()
-        if error:
-            QMessageBox.critical(self, "Save", f"Could not save the file:\n"
-                                               f"{error}")
+        self._pending_size = (width, height)
+        self._saving = True
+        self.save_button.setEnabled(False)
+        progress = QProgressDialog("Saving\u2026", "", 0, 0, self)
+        progress.setCancelButton(None)
+        progress.setWindowTitle("Saving")
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
+        progress.show()
+        self._progress = progress
+        worker = _SaveWorker(
+            self.design, fmt, path, width, height, self.quality.value(),
+            background, self.project_copy.isChecked(), self)
+        self._worker = worker
+        worker.done.connect(self._save_finished)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+    def wait_for_save(self, timeout_ms: int = 60000) -> bool:
+        """Block until the async save worker finishes.
+
+        The UI path stays asynchronous; tests and CLI callers can use this to
+        wait deterministically for the result.
+        """
+        from PySide6.QtCore import QCoreApplication, QDeadlineTimer
+
+        deadline = QDeadlineTimer(timeout_ms)
+        while self._saving and not deadline.hasExpired():
+            QCoreApplication.processEvents()
+            worker = self._worker
+            if worker is not None:
+                worker.wait(10)
+            QThread.msleep(5)
+        QCoreApplication.processEvents()
+        return not self._saving
+
+    def _save_finished(self, saved, project_path, error) -> None:
+        self._saving = False
+        progress = self._progress
+        self._progress = None
+        if progress is not None:
+            progress.close()
+            progress.deleteLater()
+        self.save_button.setEnabled(True)
+        if error or saved is None:
+            QMessageBox.critical(
+                self, "Save",
+                f"Could not save the file:\n{error or 'unknown error'}")
             return
 
-        # Flat images are final. By default we also write the paired project so
-        # the Saves menu can always return to this exact design.
-        project_path: Path | None = None
-        project_error = ""
-        if fmt == "umbra":
-            project_path = Path(saved)
-        elif self.project_copy.isChecked():
-            candidate = Path(saved).with_suffix(".umbra")
-            try:
-                project_path = self.design.save(candidate)
-            except Exception as exc:  # pragma: no cover - defensive
-                project_error = str(exc)
-        if project_error:
-            QMessageBox.warning(
-                self, "Editable copy",
-                "The image was saved, but the editable project copy could "
-                f"not be written:\n{project_error}")
-
+        fmt = self._format()
+        width, height = self._pending_size
         self.saved_path = Path(saved)
-        self.saved_project_path = project_path
+        self.saved_project_path = (Path(project_path)
+                                   if project_path is not None else None)
         self.exported_path = self.saved_path
         self.saved_format = fmt
         self.path_edit.setText(str(self.saved_path))
         self._settings.setValue("last_save_dir", str(self.saved_path.parent))
         self._settings.setValue("last_export_dir", str(self.saved_path.parent))
-        if project_path is not None:
+        if self.saved_project_path is not None:
             self._settings.setValue("last_project_dir",
-                                    str(project_path.parent))
+                                    str(self.saved_project_path.parent))
 
         size_bytes = (self.saved_path.stat().st_size
                       if self.saved_path.exists() else 0)
@@ -809,8 +874,8 @@ class SaveDialog(QDialog):
             detail = (f"{self.saved_path.name}\n{width:,} \u00d7 "
                       f"{height:,} px \u00b7 {_format_label(fmt)} \u00b7 "
                       f"{size_text}")
-        if project_path is not None and fmt != "umbra":
-            detail += (f"\nEditable project: {project_path.name}\n"
+        if self.saved_project_path is not None and fmt != "umbra":
+            detail += (f"\nEditable project: {self.saved_project_path.name}\n"
                        "Reopen it from Saves to keep editing.")
         box = QMessageBox(self)
         box.setWindowTitle("Saved")
@@ -824,6 +889,17 @@ class SaveDialog(QDialog):
             QDesktopServices.openUrl(
                 QUrl.fromLocalFile(str(self.saved_path.parent)))
         self.accept()
+
+    def reject(self) -> None:
+        if getattr(self, "_saving", False):
+            return
+        super().reject()
+
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        if getattr(self, "_saving", False):
+            event.ignore()
+            return
+        super().closeEvent(event)
 
 
 #: Kept so older code and tests can keep constructing the export dialog.

@@ -110,8 +110,9 @@ it you will find:
 
 | Item | What it is |
 |---|---|
-| `UmbraForge-0.1.7-windows-x64.zip` | **Main package** - portable app with its own Python runtime. Unzip and double-click `UmbraForge.exe`. No installation needed. |
-| `UmbraForge-Setup-0.1.7.exe` | **Installer** - fully offline. It contains the same package, copies it to a folder you choose and records the install. |
+| `UmbraForge-0.1.8-windows-x64.zip` | **Main package** - portable app with its own Python runtime. Unzip and double-click `UmbraForge.exe`. No installation needed. |
+| `UmbraForge-Setup-0.1.8.exe` | **Installer** - fully offline. It contains the same package, copies it to a folder you choose, creates Desktop and Start Menu shortcuts, and registers the app with Windows (Apps & features + App Paths). |
+| `UmbraForge-0.1.8-SHA256SUMS.txt` | SHA-256 checksums for the package and installer. The in-app updater refuses to run an unverified download. |
 | `README.md` | This file. |
 | `LICENSE` | MIT licence and WinterGate notices. |
 | `THIRD_PARTY_NOTICES.md` | Licences for the libraries bundled in the package. |
@@ -412,11 +413,36 @@ umbraforge/
 
 ## Status
 
-Version 0.1.7 is the current Windows release. It ships as one timestamped
+Version 0.1.8 is the current Windows release. It ships as one timestamped
 release bundle attached to the GitHub release and containing the portable
-package, the offline per-user installer, `README.md`, `LICENSE` and
-`THIRD_PARTY_NOTICES.md`, built by `tools/build_release.py`. The source tree
-also runs directly (see **Install**).
+package, the offline per-user installer, `SHA256SUMS.txt`, `README.md`,
+`LICENSE` and `THIRD_PARTY_NOTICES.md`, built by `tools/build_release.py`. The
+source tree also runs directly (see **Install**).
+
+What changed in 0.1.8:
+
+- **safe in-app updater**: Help → Check for updates reads the GitHub release,
+  shows the notes, streams the installer to `Downloads`, requires a published
+  SHA-256 (and refuses the file on mismatch), and only runs the installer after
+  an explicit confirmation;
+- **saves never freeze the window**: rendering, encoding and writing run on a
+  worker thread with a modal progress dialog; a failed save reports cleanly
+  instead of stalling the UI;
+- **text spacing controls**: letter/tracking sliders in the text inspector and
+  matching renderer support, saved in the project;
+- **background image fit and opacity**: cover/contain/stretch/fill controls for
+  image backgrounds, with live preview;
+- **custom background builder**: start a custom image background directly from
+  the inspector instead of leaving the app;
+- **new background presets** across Warm, Cool, Minimal, Tech, Retro and
+  Nature groups;
+- **hard render-memory cap**: 64 MP / 28% of available RAM, with a clear
+  allocation error instead of an out-of-memory crash;
+- **installer registration**: Desktop and Start Menu shortcuts, per-user
+  uninstall entry, App Paths, and shell refresh so Windows search and Apps &
+  features see UmbraForge;
+- **compact project saves**: layer and background JSON is written compactly so
+  large projects save faster and smaller.
 
 What changed in 0.1.7:
 

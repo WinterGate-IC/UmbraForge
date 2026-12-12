@@ -200,6 +200,61 @@ def _ps_quote(value) -> str:
     return str(value).replace("'", "''")
 
 
+def _notify_shell() -> None:
+    """Tell Explorer that shortcuts / associations changed."""
+    if not IS_WINDOWS:
+        return
+    try:
+        import ctypes
+        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)
+    except Exception:
+        pass
+
+
+def _register_install(app_dir: Path, launcher: Path | None,
+                      uninstaller: Path) -> dict:
+    """Register the per-user install so Windows search and Apps & features see it."""
+    if not IS_WINDOWS:
+        return {}
+    import winreg
+
+    exe = Path(launcher) if launcher else app_dir / f"{APP_NAME}.exe"
+    icon = app_dir / "assets" / "umbraforge.ico"
+    display_icon = (f"{exe},0" if exe.is_file()
+                    else str(icon) if icon.is_file() else str(exe))
+    try:
+        size_kb = sum(item.stat().st_size for item in app_dir.rglob("*")
+                      if item.is_file()) // 1024
+    except OSError:
+        size_kb = 0
+
+    uninstall_key = (r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
+                     f"\\{APP_NAME}")
+    app_path_key = (r"Software\Microsoft\Windows\CurrentVersion\App Paths"
+                    f"\\{APP_NAME}.exe")
+    values = {
+        "DisplayName": f"{APP_NAME} {VERSION}",
+        "DisplayVersion": VERSION,
+        "Publisher": branding.COMPANY,
+        "DisplayIcon": display_icon,
+        "InstallLocation": str(app_dir),
+        "UninstallString": f'"{uninstaller}"',
+        "NoModify": 1,
+        "NoRepair": 1,
+        "EstimatedSize": size_kb,
+        "URLInfoAbout": branding.WEBSITE,
+    }
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, uninstall_key) as key:
+        for name, value in values.items():
+            kind = winreg.REG_DWORD if isinstance(value, int) else winreg.REG_SZ
+            winreg.SetValueEx(key, name, 0, kind, value)
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, app_path_key) as key:
+        winreg.SetValueEx(key, "", 0, winreg.REG_SZ, str(exe))
+        winreg.SetValueEx(key, "Path", 0, winreg.REG_SZ, str(app_dir))
+    _notify_shell()
+    return {"uninstall_key": uninstall_key, "app_path_key": app_path_key}
+
+
 def _batch_percent(value) -> str:
     """Double percent signs so cmd.exe keeps them literal."""
     return str(value).replace("%", "%%")
@@ -268,6 +323,10 @@ def _write_uninstaller(app_dir: Path, shortcuts: list[str]) -> Path:
         "choice /c YN /m \"Remove UmbraForge\"\r\n"
         "if errorlevel 2 exit /b 1\r\n"
         f"{shortcuts_block}\r\n"
+        r'reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion'
+        r'\Uninstall\UmbraForge" /f >nul 2>nul' "\r\n"
+        r'reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion'
+        r'\App Paths\UmbraForge.exe" /f >nul 2>nul' "\r\n"
         'cd /d "%TEMP%" 2>nul || cd /d "%SystemRoot%" 2>nul || cd /d C:\\\r\n'
         "timeout /t 1 /nobreak >nul 2>nul\r\n"
         'rmdir /s /q "%UMBRAFORGE_HOME%"\r\n'
@@ -282,7 +341,8 @@ def _write_uninstaller(app_dir: Path, shortcuts: list[str]) -> Path:
 
 def install(app_dir: Path, payload: Path | None = None,
             create_shortcuts: bool = True, quiet: bool = False,
-            data_dir: Path | None = None) -> dict:
+            data_dir: Path | None = None,
+            register_shell: bool | None = None) -> dict:
     app_dir = Path(app_dir).expanduser().resolve()
     bundled = bool(payload and payload.exists())
     if not bundled and getattr(sys, "frozen", False):
@@ -304,7 +364,18 @@ def install(app_dir: Path, payload: Path | None = None,
     shortcuts: list[str] = []
     if create_shortcuts:
         shortcuts = _create_shortcuts(app_dir)
+    if register_shell is None:
+        register_shell = create_shortcuts
     uninstaller = _write_uninstaller(app_dir, shortcuts)
+    registry: dict = {}
+    if register_shell:
+        try:
+            registry = _register_install(app_dir, launcher_path(app_dir),
+                                         uninstaller)
+        except OSError as exc:
+            registry = {"error": str(exc)}
+    else:
+        _notify_shell()
 
     config = {
         "app": APP_NAME,
@@ -315,6 +386,8 @@ def install(app_dir: Path, payload: Path | None = None,
         "launcher": str(launcher_path(app_dir) or ""),
         "shortcuts": shortcuts,
         "uninstaller": str(uninstaller),
+        "registry": registry,
+        "registered": bool(registry) and "error" not in registry,
         "bundled": bundled,
     }
     (app_dir / CONFIG_NAME).write_text(

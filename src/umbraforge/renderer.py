@@ -202,8 +202,13 @@ def _paint_background(painter: QPainter, design: layers.Design,
     elif kind == "image":
         image = _asset_qimage(design, settings.get("asset_id", ""))
         if image is not None:
+            fit = str(settings.get("image_fit") or "cover")
+            if fit == "stretch":
+                fit = "fill"
+            if fit not in ("cover", "contain", "fill"):
+                fit = "cover"
             fitted = imaging.resize_cover(
-                imaging.qimage_to_pil(image), width, height, "cover")
+                imaging.qimage_to_pil(image), width, height, fit)
             painter.setOpacity(float(settings.get("opacity", 1.0)))
             painter.drawImage(rect, imaging.pil_to_qimage(fitted))
     else:

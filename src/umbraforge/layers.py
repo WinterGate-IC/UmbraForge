@@ -120,6 +120,7 @@ def default_background() -> dict:
         "pattern_opacity": 0.07,
         "pattern_scale": 0.35,
         "asset_id": "",
+        "image_fit": "cover",
         "opacity": 1.0,
         "vignette": 0.25,
     }
@@ -819,7 +820,9 @@ class Design:
         temp = Path(temp_name)
         try:
             with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
-                json.dump(data, stream, indent=1)
+                # Compact JSON keeps large embedded assets from turning a save
+                # into a multi-second UI stall. The file is still plain JSON.
+                json.dump(data, stream, separators=(",", ":"))
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temp, target)

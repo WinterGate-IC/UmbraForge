@@ -43,6 +43,7 @@ def test_payload_top_folder_is_flattened(tmp_path):
     assert recorded["app_dir"] == str(app_dir.resolve())
     assert recorded["data_dir"] == str(data_dir.resolve())
     assert recorded["bundled"] is True
+    assert recorded["registered"] is False
     assert (app_dir / "Uninstall UmbraForge.cmd").exists()
     assert config["launcher"].endswith("UmbraForge.exe")
 
@@ -137,6 +138,17 @@ def test_uninstaller_doubles_percent_signs_in_shortcut_paths(tmp_path):
     text = script.read_text(encoding="utf-8", errors="replace")
     assert "100%% Real.lnk" in text
     assert 'del /f /q "' in text
+
+
+def test_uninstaller_removes_shell_registration(tmp_path):
+    app_dir = tmp_path / "UmbraForge"
+    app_dir.mkdir()
+
+    text = installer_core._write_uninstaller(app_dir, []).read_text(
+        encoding="utf-8", errors="replace")
+
+    assert r"Uninstall\UmbraForge" in text
+    assert r"App Paths\UmbraForge.exe" in text
 
 
 def _set_console_code_page(code_page):

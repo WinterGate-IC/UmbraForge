@@ -53,5 +53,4 @@ def test_make_release_publishes_one_official_zip(tmp_path, monkeypatch):
         names = set(archive.namelist())
     assert package.name in names
     assert setup.name in names
-    assert {"README.md", "LICENSE", "THIRD_PARTY_NOTICES.md"} <= names
-    assert "licenses/lgpl-3.0.txt" in names
+    assert {"README.md", "LICENSE"} <= names

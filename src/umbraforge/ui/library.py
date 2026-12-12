@@ -143,6 +143,7 @@ class LibraryPanel(QWidget):
     applyBackground = Signal(str)
     newBlank = Signal()
     openProject = Signal()
+    exploreProjects = Signal()
     recentProject = Signal(str)
     addShape = Signal(str)
     addIcon = Signal(str)
@@ -344,6 +345,11 @@ class LibraryPanel(QWidget):
             "Open an .umbra project and keep editing every layer and image")
         open_project.clicked.connect(self.openProject.emit)
         layout.addWidget(open_project)
+        explore_projects = QPushButton("Explore projects\u2026")
+        explore_projects.setToolTip(
+            "List, open, remove or delete your saved projects")
+        explore_projects.clicked.connect(self.exploreProjects.emit)
+        layout.addWidget(explore_projects)
 
         self._resume_target: Path | None = None
         self._resume_button = QPushButton("Continue where you left off")

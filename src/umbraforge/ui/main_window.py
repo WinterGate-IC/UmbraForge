@@ -30,11 +30,9 @@ from .. import (
     branding,
     effects,
     emojis,
-    extensions,
     fonts,
     geometry,
     imaging,
-    licensing,
     overlays,
     renderer,
     templates,
@@ -65,6 +63,8 @@ from .dialogs import (
 )
 from .inspector import Inspector
 from .layers import LayersPanel
+from .updater_dialog import UpdateDialog
+from .projects import ProjectExplorerDialog
 from .library import LibraryPanel
 from .pickers import pick_glyph
 
@@ -117,6 +117,7 @@ class MainWindow(QMainWindow):
     def _build_actions(self) -> None:
         self.act_new = self._action("New design\u2026", self._new, ["Ctrl+N"])
         self.act_open = self._action("Open project\u2026", self._open, ["Ctrl+O"])
+        self.act_explore = self._action("Explore projects\u2026", self._explore_projects, ["Ctrl+E"])
         self.act_save = self._action("Save\u2026", self._save, ["Ctrl+S"])
         self.act_save_as = self._action("Save as\u2026", self._save_as,
                                         ["Ctrl+Shift+S"])
@@ -173,6 +174,7 @@ class MainWindow(QMainWindow):
 
         self.act_guide = self._action("Quick guide", self._guide, ["F1"])
         self.act_about = self._action(f"About {branding.APP_NAME}", self._about)
+        self.act_update = self._action("Check for updates\u2026", self._check_updates)
 
     def _action(self, text: str, slot, shortcuts=None, *, checkable=False):
         action = QAction(text, self)
@@ -193,6 +195,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.act_open)
         self.recent_menu = file_menu.addMenu("Open recent")
         self._rebuild_recent_menu()
+        file_menu.addAction(self.act_explore)
         file_menu.addSeparator()
         file_menu.addAction(self.act_save)
         file_menu.addAction(self.act_save_as)
@@ -242,60 +245,10 @@ class MainWindow(QMainWindow):
         view_menu.addAction(self.act_grid)
 
         help_menu = bar.addMenu("&Help")
+        help_menu.addAction(self.act_update)
+        help_menu.addSeparator()
         help_menu.addAction(self.act_guide)
         help_menu.addAction(self.act_about)
-
-        self.addons_menu = bar.addMenu("&Add-ons")
-        self._rebuild_addons_menu()
-
-    def _rebuild_addons_menu(self) -> None:
-        """Show contributions from licensed add-ons, plus licence status."""
-        menu = self.addons_menu
-        menu.clear()
-        entries = extensions.registry.menu_entries("Add-ons")
-        for entry in entries:
-            action = menu.addAction(entry.label)
-            if entry.tooltip:
-                action.setStatusTip(entry.tooltip)
-            enabled = extensions.registry.allows(entry.feature)
-            action.setEnabled(enabled)
-            if not enabled:
-                action.setToolTip(
-                    "This action needs a WinterGate licence that includes "
-                    f"{entry.feature!r}. See Add-ons > Licence status."
-                )
-            action.triggered.connect(
-                lambda _checked=False, callback=entry.callback: callback()
-            )
-        if entries:
-            menu.addSeparator()
-        status = menu.addAction("Licence status...")
-        status.triggered.connect(self._show_license_status)
-
-    def _show_license_status(self) -> None:
-        status = licensing.describe_status()
-        if not status["licensed"]:
-            text = (
-                "UmbraForge open-source edition.\n\n"
-                "Every feature in this build is available without a licence. "
-                "Optional add-ons stay disabled until a valid licence is installed.\n\n"
-                f"Machine id: {status['machine']}\n"
-                "Install a licence with:\n"
-                "  umbraforge --install-license <file>\n\n"
-                "Licences: https://wintergate.org"
-            )
-        else:
-            expiry = "never (perpetual)" if status["perpetual"] else status["expires"]
-            text = (
-                f"Edition: {status['edition']}\n"
-                f"Licensed to: {status['licensee']} <{status['email']}>\n"
-                f"Licence id: {status['id']}\n"
-                f"Expires: {expiry}\n"
-                f"Features: {', '.join(status['features'])}\n"
-                f"Machine bound: {'yes' if status['machine_bound'] else 'no'}\n"
-                f"Licence file: {status['license_path']}"
-            )
-        QMessageBox.information(self, "Licence status", text)
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -411,6 +364,11 @@ class MainWindow(QMainWindow):
             f"{theme.ACCENT}; }}")
         self.name_edit.editingFinished.connect(self._rename_design)
         layout.addWidget(self.name_edit)
+
+        explore = QPushButton("Explore projects")
+        explore.setToolTip("Manage your projects: open, remove or delete (Ctrl+E)")
+        explore.clicked.connect(self._explore_projects)
+        layout.addWidget(explore)
 
         pill = QLabel(f"v{branding.VERSION}")
         pill.setObjectName("pill")
@@ -552,6 +510,7 @@ class MainWindow(QMainWindow):
         self.library_panel.applyBackground.connect(self._apply_background)
         self.library_panel.newBlank.connect(self._new_blank)
         self.library_panel.openProject.connect(self._open)
+        self.library_panel.exploreProjects.connect(self._explore_projects)
         self.library_panel.recentProject.connect(self._open_path)
         self.library_panel.addShape.connect(self._add_shape)
         self.library_panel.addIcon.connect(self._add_icon)
@@ -592,6 +551,10 @@ class MainWindow(QMainWindow):
         self._update_actions()
         self._update_stats()
         self._update_title()
+
+    def _explore_projects(self) -> None:
+        dialog = ProjectExplorerDialog(self, self._open_path)
+        dialog.show()
 
     def _new(self) -> None:
         if not self._maybe_save():
@@ -1547,6 +1510,9 @@ class MainWindow(QMainWindow):
 
     def _about(self) -> None:
         self._show_dialog(AboutDialog(self))
+
+    def _check_updates(self) -> None:
+        self._show_dialog(UpdateDialog(self))
 
     def _show_dialog(self, dialog) -> None:
         """Run a modal dialog and release its widget tree afterwards."""
